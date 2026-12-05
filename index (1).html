@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#5b4b8a">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Хитрый мозг</title>
+<style>:root{--ink:#2b2340;--paper:#fff9ea;--line:#d9e6f5;--pink:#ff7a90;--yellow:#ffd23f;--green:#35c27a;color-scheme:light}
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:#5b4b8a;color:var(--ink);font:16px "Comic Sans MS","Comic Neue",ui-rounded,system-ui,sans-serif;overscroll-behavior:none}
+#app{position:relative;max-width:480px;height:100%;margin:auto;display:flex;flex-direction:column;overflow:hidden;background:repeating-linear-gradient(var(--paper) 0 31px,var(--line) 31px 32px)}
+header{display:flex;gap:8px;align-items:center;padding:12px 16px}
+header b{flex:1;text-align:center;font-size:20px}
+button{font:inherit;font-weight:700;color:var(--ink);background:#fff;border:3px solid var(--ink);border-radius:14px;padding:8px 14px;box-shadow:0 4px 0 var(--ink);cursor:pointer}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+button:focus-visible,.obj:focus-visible{outline:3px dashed var(--pink)}
+#hintBtn{background:var(--yellow)}
+h1{margin:4px 16px;text-align:center;font-size:clamp(20px,6vw,26px);min-height:2.6em;text-wrap:balance}
+#stage{flex:1;position:relative;min-height:0;touch-action:none;container-type:size}
+.obj{position:absolute;transform:translate(-50%,-50%) rotate(var(--r,0deg)) scale(var(--s,1));line-height:1.1;white-space:nowrap;touch-action:none;transition:scale .15s,opacity .4s;filter:drop-shadow(0 4px 0 #0002)}
+.obj.act{cursor:pointer}.obj.drag{cursor:grab}.obj.held{scale:1.12;cursor:grabbing}
+footer{padding:10px;text-align:center}footer button{font-size:14px}
+#modal{position:absolute;inset:0;background:#2b2340aa;display:grid;place-items:center;padding:20px;z-index:100}
+.card{width:100%;max-height:100%;overflow:auto;background:var(--paper);border:4px solid var(--ink);border-radius:24px;padding:22px;text-align:center;animation:pop .35s cubic-bezier(.3,1.6,.5,1)}
+.big{font-size:72px;margin:0}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}
+.grid button{padding:12px 0}.grid .done{background:var(--green)}.grid button:disabled{opacity:.4}
+.answers{position:absolute;left:0;right:0;bottom:8%;display:flex;gap:12px;justify-content:center}
+.answers button{font-size:24px;min-width:64px}
+.mark{position:absolute;left:50%;top:45%;font-size:130px;translate:-50% -50%;pointer-events:none;animation:mark .8s forwards;z-index:90}
+.shake{animation:shake .4s}
+.confetti{position:absolute;top:-20px;width:10px;height:16px;z-index:101;pointer-events:none;animation:fall 1.8s ease-in forwards}
+@keyframes pop{from{transform:scale(.5)}}
+@keyframes mark{0%{scale:.2}40%{scale:1.2}80%{opacity:1}to{opacity:0}}
+@keyframes shake{25%{translate:-12px}50%{translate:10px}75%{translate:-6px}}
+@keyframes fall{to{transform:translateY(100vh) rotate(720deg)}}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important}}
+[hidden]{display:none!important}
+.stack{display:flex;flex-direction:column;gap:12px;margin-top:14px}
+button.gold{background:linear-gradient(#ffe98a,#ffb52e)}
+.note{font-size:13px;opacity:.7}
+button:disabled{cursor:default;opacity:.5}#task,h1{max-height:4.2em}h1{font-size:clamp(18px,5.5vw,24px)}
+header{gap:6px}header button{padding:8px 10px}
+</style>
+
+
+<main id="app">
+  <header>
+    <button id="menuBtn" aria-label="Уровни">☰</button>
+    <b id="num"></b>
+    <button id="musicBtn"></button>
+    <button id="restartBtn" aria-label="Заново">↻</button>
+    <button id="hintBtn">💡 <span id="coins"></span></button>
+  </header>
+  <h1 id="task"></h1>
+  <section id="stage"></section>
+  <footer><button id="skipBtn">Пропустить (3 💡)</button></footer>
+  <div id="modal" hidden><div class="card"><div id="modalBody"></div></div></div>
+</main>
+<script>'use strict';
+const Game = (() => {
+  const levels = [], KEY = 'hitry-mozg-v1';
+  let save = { open: 0, done: {}, coins: 10, hints: {}, owned: {}, vip: false };
+  const PRICE = 2;
+  let shakeHandler = null;
+  try { Object.assign(save, JSON.parse(localStorage.getItem(KEY))); } catch {}
+  const store = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch {} };
+  const $ = id => document.getElementById(id);
+  let current = 0, solved = false, run = 0, audio;
+
+  function beep(notes) {
+    try {
+      audio ||= new AudioContext();
+      notes.forEach((f, i) => {
+        const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * .1;
+        o.frequency.value = f; g.gain.setValueAtTime(.12, t); g.gain.exponentialRampToValueAtTime(.001, t + .15);
+        o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .16);
+      });
+    } catch {}
+  }
+
+  function mark(symbol) {
+    const m = document.createElement('div'); m.className = 'mark'; m.textContent = symbol;
+    $('app').append(m); setTimeout(() => m.remove(), 800);
+  }
+
+  function modal(html) { $('modalBody').innerHTML = html; $('modal').hidden = false; }
+  const close = () => { $('modal').hidden = true; };
+  function button(text, fn) {
+    const b = document.createElement('button'); b.textContent = text; b.onclick = fn; return b;
+  }
+
+  /* Инструменты, доступные уровню. Координаты x, y заданы в процентах игрового поля. */
+  function makeApi() {
+    const id = run, stage = $('stage');
+    const api = {
+      add(content, x, y, size, opt = {}) {
+        const el = document.createElement('div');
+        el.className = 'obj'; el.textContent = content;
+        if (opt.name) el.dataset.name = opt.name;
+        const o = { el, x, y, r: opt.r || 0,
+          move(nx, ny) { o.x = nx; o.y = ny; el.style.left = nx + '%'; el.style.top = ny + '%'; },
+          rotate(deg) { o.r = deg; el.style.setProperty('--r', deg + 'deg'); },
+          text(t) { el.textContent = t; },
+          size(s) { el.style.fontSize = `min(${s}cqw, ${s * .75}cqh)`; },
+          near(other, d = 18) { return Math.hypot(o.x - other.x, o.y - other.y) < d; } };
+        o.move(x, y); o.rotate(o.r); o.size(size);
+        if (opt.drag || opt.tap || opt.spin) gestures(o, opt);
+        stage.append(el); return o;
+      },
+      /* Тряска: считаем смены направления предмета, а также рывки самого телефона. */
+      shaker(need, done) {
+        let n = 0, dir = 0, from = null, fired = false;
+        const count = () => { beep([300 + n * 40]); if (++n >= need && !fired) { fired = true; done(); } };
+        shakeHandler = () => { if (id === run && !solved && !fired && $('modal').hidden) count(); };
+        return x => {
+          if (fired) return;
+          if (from === null) { from = x; return; }
+          const d = x - from;
+          if (Math.abs(d) < 4) return;
+          if (dir && Math.sign(d) !== dir) count();
+          dir = Math.sign(d); from = x;
+        };
+      },
+      answers(list, right) {
+        const row = document.createElement('div'); row.className = 'answers';
+        list.forEach(v => row.append(button(v, () => v === right ? api.win() : api.fail())));
+        stage.append(row);
+      },
+      later(fn, ms) { setTimeout(() => { if (id === run) fn(); }, ms); },
+      win() { if (id === run) win(); },
+      fail() { if (id !== run || solved) return; mark('❌'); beep([220, 160]); stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake'); }
+    };
+    return api;
+  }
+
+  /* Нажатие, перетаскивание и вращение (палец водят вокруг центра предмета). */
+  function gestures(o, opt) {
+    const el = o.el; el.classList.add('act'); if (opt.drag) el.classList.add('drag');
+    el.onpointerdown = e => {
+      if (solved) return;
+      e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('held');
+      const box = $('stage').getBoundingClientRect(), r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const angle = ev => Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180 / Math.PI;
+      const sx = e.clientX, sy = e.clientY, ox = o.x, oy = o.y; let moved = false, last = angle(e);
+      el.onpointermove = ev => {
+        if (solved) return;
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) moved = true;
+        if (!moved) return;
+        if (opt.drag) {
+          const clamp = v => Math.max(3, Math.min(97, v));
+          o.move(clamp(ox + (ev.clientX - sx) / box.width * 100), clamp(oy + (ev.clientY - sy) / box.height * 100));
+          opt.onMove?.(o);
+        } else if (opt.spin) {
+          const a = angle(ev), d = ((a - last + 540) % 360) - 180; last = a;
+          o.rotate(o.r + d); opt.spin(o, d);
+        }
+      };
+      const end = cancelled => {
+        el.onpointermove = el.onpointerup = el.onpointercancel = null; el.classList.remove('held');
+        if (cancelled || solved) return;
+        if (!moved) opt.tap?.(o); else if (opt.drag) opt.onDrop?.(o);
+      };
+      el.onpointerup = () => end(false); el.onpointercancel = () => end(true);
+    };
+  }
+
+  function load(i) {
+    current = i; solved = false; shakeHandler = null; run++; close();
+    const L = levels[i];
+    $('num').textContent = `Уровень ${i + 1}`;
+    $('task').textContent = ''; $('stage').innerHTML = ''; wallet();
+    const api = makeApi();
+    if (L.taskSetup) L.taskSetup($('task'), api); else $('task').textContent = L.task;
+    L.setup(api);
+  }
+
+  function unlock() { save.open = Math.max(save.open, Math.min(current + 1, levels.length - 1)); }
+  const go = () => current + 1 < levels.length ? enter(current + 1) : finale();
+  const next = () => (!save.vip && ++passed % 3 === 0) ? advert(go) : go();
+
+  /* Шуточная реклама выдуманных товаров. С VIP не показывается. */
+  const ADS = [['🧦','Носки-невидимки','Теперь их можно терять официально!'],['🥄','Ложка 3000','Ест суп. Вы только смотрите.'],['🌵','Кактус-обнимашка','Обнимите один раз. Запомните навсегда.'],['🛌','Диван «Ещё 5 минут»','Будильник в комплект не входит.'],['🥒','Огурец Премиум','Такой же, но премиум.']];
+  let passed = 0, adTimer;
+  function advert(then) {
+    const [icon, name, text] = ADS[(passed / 3 - 1) % ADS.length];
+    dialog(`<p class="note">РЕКЛАМА · товар выдуман</p><p class="big">${icon}</p><h2>${name}</h2><p>${text}</p>`,
+      ['Подождите 3…', then], ['Убрать рекламу: VIP', vip, 'gold']);
+    const b = $('modalBody').querySelector('.stack button'); b.disabled = true;
+    let left = 3; clearInterval(adTimer);
+    adTimer = setInterval(() => {
+      if (--left > 0) b.textContent = `Подождите ${left}…`;
+      else { clearInterval(adTimer); b.disabled = false; b.textContent = 'Закрыть ✕'; }
+    }, 1000);
+  }
+  const wallet = () => { $('coins').textContent = save.vip ? '∞' : save.coins; };
+  const owned = i => save.vip || save.owned[i] || save.done[i];
+
+  function dialog(html, ...buttons) {
+    modal(html);
+    const box = document.createElement('div'); box.className = 'stack';
+    buttons.forEach(([text, fn, cls]) => { const b = button(text, fn); if (cls) b.className = cls; box.append(b); });
+    $('modalBody').append(box);
+  }
+
+  /* Каждый уровень открывается за лампочки (один раз). VIP открывает всё. */
+  function enter(i) {
+    if (owned(i)) return load(i);
+    dialog(`<p class="big">🔒</p><h2>Уровень ${i + 1}</h2><p>У вас ${save.coins} 💡</p>`,
+      [`Открыть за ${PRICE} 💡`, () => {
+        if (save.coins < PRICE) return shop();
+        save.coins -= PRICE; save.owned[i] = 1; store(); load(i);
+      }], ['Магазин 🛒', shop], ['В меню', home]);
+  }
+
+  function home() {
+    dialog(`<p class="big">🧠</p><h2>Хитрый мозг</h2><p>${save.vip ? '👑 VIP · ' : ''}💡 ${save.vip ? '∞' : save.coins}</p>`,
+      ['▶ Играть', () => enter(Math.min(save.open, levels.length - 1))],
+      ['🗂 Уровни', menu], ['🛒 Магазин лампочек', shop], ['👑 VIP', vip, 'gold']);
+  }
+
+  function give(n) { save.coins += n; store(); wallet(); beep([784, 1047]); shop(); }
+  function shop() {
+    dialog(`<h2>Магазин лампочек</h2><p>У вас ${save.coins} 💡</p><p class="note">Тестовый режим: деньги не списываются.</p>`,
+      ['10 💡 · 29 ₴', () => give(10)], ['50 💡 · 99 ₴', () => give(50)], ['150 💡 · 229 ₴', () => give(150)],
+      ['👑 VIP', vip, 'gold'], ['В меню', home]);
+  }
+  function vip() {
+    const info = '<p class="big">👑</p><h2>VIP</h2><p>Все уровни открыты, подсказки и пропуски бесплатны, рекламы нет.</p>';
+    if (save.vip) return dialog(info + '<p><b>VIP уже активен</b></p>', ['В меню', home]);
+    dialog(info + '<p class="note">Тестовый режим: деньги не списываются.</p>',
+      ['Включить VIP · 199 ₴', () => { save.vip = true; store(); wallet(); vip(); }, 'gold'], ['В меню', home]);
+  }
+
+  function win() {
+    if (solved) return;
+    solved = true; const id = run;
+    if (!save.done[current]) { save.done[current] = 1; save.coins++; }
+    unlock(); store(); wallet();
+    mark('✅'); beep([523, 659, 784, 1047]);
+    setTimeout(() => {
+      if (id !== run) return;
+      modal(`<p class="big">🎉</p><h2>Правильно!</h2><p>${levels[current].why}</p>`);
+      $('modalBody').append(button('Дальше ➜', next));
+      for (let k = 0; k < 40; k++) {
+        const c = document.createElement('i'); c.className = 'confetti';
+        c.style.cssText = `left:${Math.random() * 100}%;background:hsl(${k * 47},90%,60%);animation-delay:${Math.random() * .4}s`;
+        $('app').append(c); setTimeout(() => c.remove(), 2400);
+      }
+    }, 800);
+  }
+
+  function finale() {
+    modal(`<p class="big">🏆</p><h2>Все уровни пройдены!</h2><p>Скоро появятся новые.</p>`);
+    $('modalBody').append(button('В меню', home));
+  }
+
+  function menu() {
+    modal('<h2>Уровни</h2><div class="grid"></div>');
+    levels.forEach((_, i) => {
+      const b = button(owned(i) ? i + 1 : '🔒' + (i + 1), () => enter(i)); b.disabled = i > save.open;
+      if (save.done[i]) b.className = 'done';
+      $('modalBody').querySelector('.grid').append(b);
+    });
+    $('modalBody').append(button('В меню', home));
+  }
+
+  function hint() {
+    if (!save.vip && !save.hints[current]) {
+      if (save.coins < 1) return shop();
+      save.coins--; save.hints[current] = 1; store(); wallet();
+    }
+    dialog(`<p class="big">💡</p><p>${levels[current].hint}</p>`, ['Понятно', close]);
+  }
+
+  function skip() {
+    if (solved) return next();
+    if (!save.vip) {
+      if (save.coins < 3) return shop();
+      save.coins -= 3;
+    }
+    unlock(); store(); wallet(); next();
+  }
+
+  let lastShake = 0;
+  addEventListener('devicemotion', e => {
+    const a = e.acceleration;
+    if (a && Math.hypot(a.x, a.y, a.z) > 13 && Date.now() - lastShake > 180) { lastShake = Date.now(); shakeHandler?.(); }
+  });
+
+  return {
+    add: level => levels.push(level),
+    start() {
+      $('menuBtn').onclick = home; $('restartBtn').onclick = () => load(current);
+      $('hintBtn').onclick = hint; $('skipBtn').onclick = skip;
+      load(Math.min(save.open, levels.length - 1));
+      while (save.done[save.open] && save.open < levels.length - 1) save.open++;
+      home();
+    }
+  };
+})();
+</script>
+<script>'use strict';
+/* Новые уровни добавляйте в новые файлы (pack2.js и т. д.): порядок старых не меняется. */
+
+Game.add({
+  task: 'Найди самую яркую звезду',
+  hint: 'Днём самая яркая звезда — Солнце. Что-то его закрывает.',
+  why: 'Солнце тоже звезда!',
+  setup(g) {
+    [[18,20],[78,62],[30,75]].forEach(([x,y]) => g.add('⭐', x, y, 16, { tap: g.fail }));
+    const sun = g.add('☀️', 68, 25, 22, { name: 'sun', tap: () => sun.near(cloud) ? g.fail() : g.win() });
+    const cloud = g.add('☁️', 68, 25, 36, { name: 'cloud', drag: true });
+  }
+});
+
+Game.add({
+  task: 'Разбуди кота',
+  hint: 'Будильник спрятан под подушкой. Поднеси его к коту.',
+  why: 'От такого звона проснётся любой.',
+  setup(g) {
+    const cat = g.add('😺', 50, 35, 38, { tap: g.fail }); cat.text('😴');
+    const clock = g.add('⏰', 24, 76, 15, { name: 'clock', drag: true, onDrop: c => {
+      if (c.near(cat, 22)) { cat.text('🙀'); g.win(); } } });
+    g.add('🛏️', 74, 76, 26, { tap: g.fail });
+    g.add('🧽', 24, 76, 26, { name: 'pillow', drag: true });
+  }
+});
+
+Game.add({
+  task: 'Сколько здесь яблок?',
+  hint: 'Загляни под корзину.',
+  why: '4 на виду и ещё 2 под корзиной.',
+  setup(g) {
+    [[22,18],[72,22],[30,40],[80,45],[44,62],[60,62]].forEach(([x,y]) => g.add('🍎', x, y, 14));
+    g.add('🧺', 52, 62, 38, { name: 'basket', drag: true });
+    g.answers(['4','5','6','7'], '6');
+  }
+});
+
+Game.add({
+  task: 'Сделай так, чтобы наступила ночь',
+  hint: 'Спрячь солнце за горы: потяни его вниз.',
+  why: 'Солнце село, и взошла луна.',
+  setup(g) {
+    const sun = g.add('🌞', 50, 22, 28, { name: 'sun', drag: true, onDrop: s => {
+      if (s.y > 65) { s.el.style.opacity = 0; g.add('🌙', 50, 22, 26); g.win(); } } });
+    g.add('⛰️', 28, 82, 46); g.add('⛰️', 72, 82, 46);
+    g.add('💡', 85, 45, 13, { tap: g.fail });
+  }
+});
+
+Game.add({
+  task: 'Помоги цветку расцвести',
+  hint: 'Перетащи тучку так, чтобы она оказалась над горшком, и нажми на неё.',
+  why: 'Дождик сделал своё дело.',
+  setup(g) {
+    const bud = g.add('🌱', 50, 66, 20, { tap: g.fail }); g.add('🪴', 50, 84, 18);
+    g.add('🔥', 18, 55, 15, { tap: g.fail });
+    g.add('☁️', 20, 18, 34, { name: 'cloud', drag: true, tap: c => {
+      if (Math.abs(c.x - 50) > 15 || c.y > 55) return g.fail();
+      [0,1,2].forEach(i => g.later(() => g.add('💧', 40 + i * 10, c.y + 15, 8), i * 150));
+      g.later(() => { bud.text('🌷'); bud.size(30); g.win(); }, 700); } });
+  }
+});
+
+Game.add({
+  task: 'Включи свет',
+  hint: 'Лампочку надо вкрутить: води пальцем по кругу по часовой стрелке.',
+  why: 'Два полных оборота, и стало светло.',
+  setup(g) {
+    let turn = 0, on = false;
+    const room = g.add('🌑', 18, 18, 18);
+    g.add('🔘', 80, 75, 16, { tap: g.fail });
+    const bulb = g.add('💡', 50, 42, 38, { name: 'bulb', spin: (_, d) => {
+      turn = Math.max(0, turn + d); bulb.el.style.filter = `grayscale(${Math.max(0, 1 - turn / 720)})`;
+      if (!on && turn >= 720) { on = true; room.text('🌕'); g.win(); } } });
+    bulb.el.style.filter = 'grayscale(1)';
+  }
+});
+
+Game.add({
+  taskSetup(h, g) {
+    const word = document.createElement('span'); word.textContent = 'кнопку'; word.dataset.name = 'word';
+    word.onclick = () => g.win(); h.append('Нажми на ', word);
+  },
+  hint: 'Перечитай задание. Где там слово «кнопку»?',
+  why: 'Кнопка пряталась прямо в задании.',
+  setup(g) {
+    [['🔴',28,28],['🟢',72,28],['🔵',28,62],['🟡',72,62]].forEach(([e,x,y]) => g.add(e, x, y, 28, { tap: g.fail }));
+  }
+});
+
+Game.add({
+  task: 'Накорми голодного динозавра',
+  hint: 'Банан высоко. Потряси пальму: нажми на неё три раза.',
+  why: 'Потрясли пальму и угостили малыша.',
+  setup(g) {
+    let n = 0;
+    const dino = g.add('🦕', 25, 72, 32, { name: 'dino' });
+    g.add('🌴', 70, 45, 55, { name: 'palm', tap: p => {
+      p.rotate(++n % 2 ? 7 : -7); g.later(() => p.rotate(0), 150);
+      if (n === 3) {
+        banana.move(60, 82); banana.el.style.pointerEvents = '';
+        g.later(() => banana.el.style.transition = '', 600);
+      } } });
+    const banana = g.add('🍌', 72, 25, 13, { name: 'banana', drag: true, onDrop: b => {
+      if (b.near(dino, 22)) { b.el.style.opacity = 0; dino.size(40); g.win(); } else g.fail(); } });
+    banana.el.style.transition = 'top .5s, left .5s, opacity .4s';
+    banana.el.style.pointerEvents = 'none';
+  }
+});
+</script>
+<script>'use strict';
+Game.add({
+  task: 'Достань монетку из копилки',
+  hint: 'Потряси копилку: быстро води ею влево и вправо (или потряси телефон).',
+  why: 'Дзынь! Монетка выпала.',
+  setup(g) {
+    g.add('🔨', 20, 75, 18, { tap: g.fail });
+    const pig = g.add('🐷', 50, 40, 40, { name: 'shake', drag: true, onMove: o => s(o.x) });
+    const s = g.shaker(8, () => { g.add('🪙', pig.x, 80, 18); g.win(); });
+  }
+});
+Game.add({
+  task: 'Устрой фонтан!',
+  hint: 'Сначала потряси бутылку, а потом нажми на пробку.',
+  why: 'Газировку лучше не трясти... но здесь можно!',
+  setup(g) {
+    let ready = false;
+    const bottle = g.add('🍾', 50, 58, 42, { name: 'shake', drag: true, onMove: o => s(o.x) });
+    const s = g.shaker(10, () => { ready = true; g.add('🫧', 75, 40, 16); });
+    g.add('🟤', 20, 22, 13, { name: 'cork', tap: () => {
+      if (!ready) return g.fail();
+      ['💦','💦','🎆','💦'].forEach((e, i) => g.later(() => g.add(e, 25 + i * 17, 18 + (i % 2) * 14, 18), i * 120));
+      g.later(g.win, 600); } });
+  }
+});
+</script>
+<script>'use strict';
+/* 105 уровней: 12 механик с разными темами и числами. level.steps описывает решение для автотеста. */
+(() => {
+  const rot = (a, n) => a.map((_, i) => a[(i + n) % a.length]);
+  const spots = [[18,15],[50,15],[82,15],[18,36],[50,36],[82,36],[18,57],[50,57],[82,57]];
+  const add = (task, hint, why, steps, setup) => Game.add({ task, hint, why, steps, setup });
+
+  const types = [
+    k => { // тряска
+      const [box, loot, task] = [['🌳','🍏','Добудь яблоко с дерева'],['🎁','🧸','Узнай, что в подарке'],['👜','🔑','Найди ключ в сумке'],['🥥','🥛','Добудь кокосовое молоко'],['📦','🐱','Кто спрятался в коробке?'],['🎄','⭐','Стряхни звезду с ёлки'],['🧥','💰','Вытряси деньги из куртки'],['📚','💌','Найди письмо в книгах'],['🎒','✏️','Найди карандаш в рюкзаке']][k];
+      const n = 5 + k;
+      add(task, 'Быстро води предмет влево и вправо.', 'Хорошая встряска помогла!', [['shake','main']], g => {
+        const o = g.add(box, 50, 42, 40, { name: 'main', drag: true, onMove: m => s(m.x) });
+        const s = g.shaker(n, () => { g.add(loot, o.x, 82, 22); g.win(); });
+      });
+    },
+    k => { // спрятанный предмет
+      const [item, cover, word] = [['🐭','🧀','мышку'],['🔑','🪨','ключ'],['🐸','🍃','лягушку'],['💍','🧣','кольцо'],['🐠','🪸','рыбку'],['🥚','🐔','яйцо'],['👻','🚪','привидение'],['🐞','🍄','божью коровку'],['💎','📦','алмаз']][k];
+      add(`Найди ${word}`, 'Отодвинь предметы: под одним из них то, что нужно.', 'Нашлось!', [['drag','cover',50,10],['tap','item']], g => {
+        const at = rot([[25,40],[75,40],[25,72],[75,72]], k);
+        const it = g.add(item, ...at[0], 15, { name: 'item', tap: () => g.win() });
+        at.forEach(([x,y], i) => g.add(cover, x, y, 25, { name: i ? 'other' + i : 'cover', drag: true }));
+      });
+    },
+    k => { // счёт
+      const e = ['🐥','🍓','🎈','🐟','🍪','🌼','🚗','🐝','🍩'][k], n = 4 + (k * 2) % 5;
+      add(`Сколько здесь ${e}?`, 'Один спрятан под шляпой.', `Всего их ${n}.`, [['answer', n]], g => {
+        const at = rot(spots.slice(0, 9), k * 2).slice(0, n);
+        at.forEach(([x,y]) => g.add(e, x, y * .9, 13));
+        g.add('🎩', at[0][0], at[0][1] * .9, 22, { name: 'hat', drag: true });
+        g.answers([n-2, n-1, n, n+1].map(String), String(n));
+      });
+    },
+    k => { // накормить
+      const [pet, food, who] = [['🐰','🥕','кролика'],['🐵','🍌','обезьянку'],['🐶','🦴','собаку'],['🐼','🎋','панду'],['🐭','🧀','мышку'],['🐿️','🌰','белку'],['🐱','🐟','кота'],['🐴','🍎','лошадку'],['🐻','🍯','медведя']][k];
+      add(`Накорми ${who}`, `Нужна вот эта еда: ${food}`, 'Вкусно!', [['dragto','food','pet']], g => {
+        const p = g.add(pet, 50, 28, 34, { name: 'pet' });
+        rot([food,'🧦','🔧'], k).forEach((e, i) => {
+          const o = g.add(e, 20 + i * 30, 76, 17, { name: e === food ? 'food' : 'bad' + i, drag: true, onDrop: () => {
+            if (!o.near(p, 20)) return;
+            if (e !== food) { o.move(20 + i * 30, 76); return g.fail(); }
+            o.el.style.opacity = 0; g.win(); } });
+        });
+      });
+    },
+    k => { // лишний
+      const [a, b] = [['🍎','🍅'],['🌕','🍪'],['🐱','🐯'],['⚽','🏐'],['🌲','🌴'],['😀','😃'],['🍋','🥔'],['🐢','🐊'],['🕐','🕑']][k];
+      add('Найди лишнего', 'Один значок отличается от остальных.', 'Глаз как у орла!', [['tap','odd']], g => {
+        spots.forEach(([x,y], i) => { const odd = i === (k * 4 + 5) % 9;
+          g.add(odd ? b : a, x, y + 12, 18, { name: odd ? 'odd' : 'n' + i, tap: odd ? () => g.win() : g.fail }); });
+      });
+    },
+    k => { // по порядку
+      const down = k % 2 === 1, nums = Array.from({ length: 5 }, (_, i) => 2 + k + i * (k % 3 + 2));
+      const order = down ? [...nums].reverse() : nums;
+      add(`Нажми числа по ${down ? 'убыванию' : 'возрастанию'}`, `Начни с числа ${order[0]}.`, 'Идеальный порядок.', order.map(n => ['tap','v' + n]), g => {
+        let i = 0; const all = [];
+        rot([[25,22],[75,30],[48,50],[22,72],[76,76]], k).forEach(([x,y], j) => {
+          const n = nums[(j * 2) % 5];
+          const o = g.add(String(n), x, y, 17, { name: 'v' + n, tap: () => {
+            if (n !== order[i]) { i = 0; all.forEach(q => q.el.style.opacity = 1); return g.fail(); }
+            o.el.style.opacity = .25; if (++i === 5) g.win(); } });
+          all.push(o);
+        });
+      });
+    },
+    k => { // вращение
+      const [e, task] = [['🔩','Закрути болт'],['🎡','Раскрути колесо обозрения'],['🔐','Открой сейф'],['🕰️','Заведи часы'],['🍭','Раскрути леденец'],['🌀','Подними ветер'],['🛞','Прокрути колесо'],['💿','Включи музыку'],['🧭','Настрой компас']][k];
+      const turns = 1 + k % 3;
+      add(task, `Води пальцем по кругу по часовой стрелке. Оборотов: ${turns}.`, 'Закрутилось!', [['spin','main',turns]], g => {
+        let t = 0;
+        g.add(e, 50, 48, 46, { name: 'main', spin: (_, d) => { t = Math.max(0, t + d); if (t >= turns * 360) g.win(); } });
+      });
+    },
+    k => { // много нажатий
+      const [e, end, task] = [['🥚','🐣','Помоги цыплёнку вылупиться'],['🎈','💥','Лопни шарик'],['🪨','💎','Разбей камень'],['🌰','🌳','Вырасти дерево'],['🐛','🦋','Преврати гусеницу'],['🌽','🍿','Сделай попкорн'],['🧊','💧','Растопи лёд'],['🎃','👻','Выпусти привидение'],['📪','📬','Дождись почту']][k];
+      const n = 6 + k;
+      add(task, `Нажми на предмет ${n} раз.`, 'Упорство побеждает.', Array(n).fill(['tap','main']), g => {
+        let c = 0; const o = g.add(e, 50, 45, 30, { name: 'main', tap: () => {
+          o.size(30 + ++c * 2); if (c === n) { o.text(end); g.win(); } } });
+      });
+    },
+    k => { // уборка
+      const [trash, bin, task] = [['🍌','🗑️','Убери мусор'],['🧦','🧺','Собери носки'],['🧸','📦','Убери игрушки'],['🍂','🛒','Собери листья'],['🐟','🪣','Налови рыбы в ведро'],['🥕','🧺','Собери урожай'],['📄','🗑️','Выброси черновики'],['🐚','👜','Собери ракушки'],['🍬','🎒','Спрячь конфеты']][k];
+      const n = 3 + k % 3, names = Array.from({ length: n }, (_, i) => 't' + i);
+      add(task, `Перетащи все ${trash} в ${bin}.`, 'Чистота!', names.map(x => ['dragto', x, 'bin']), g => {
+        let left = n; const b = g.add(bin, 50, 80, 30, { name: 'bin' });
+        names.forEach((name, i) => { const o = g.add(trash, ...rot(spots.slice(0, 6), k)[i], 16, { name, drag: true, onDrop: () => {
+          if (o.near(b, 18)) { o.el.remove(); if (!--left) g.win(); } } }); });
+      });
+    },
+    k => { // самый большой или маленький
+      const small = k % 2 === 1, e = ['🐘','🐘','🍉','🍉','🚀','🚀','🐳','🐳','🏠'][k];
+      add(`Нажми на самый ${small ? 'маленький' : 'большой'} ${e}`, 'Сравни размеры внимательно.', 'Точно!', [['tap','right']], g => {
+        rot([12,15,18,21], k).forEach((s, i) => { const ok = s === (small ? 12 : 21);
+          g.add(e, i % 2 ? 73 : 27, i < 2 ? 28 : 68, s + 3, { name: ok ? 'right' : 's' + i, tap: ok ? () => g.win() : g.fail }); });
+      });
+    },
+    k => { // арифметика с подвохом
+      const a = 3 + k, b = 2 + (k * 3) % 5, res = a - b + b * 2;
+      add(`Было ${a} 🍬. Съели ${b}, потом подарили ${b * 2}. Сколько стало?`, 'Сначала вычти, потом прибавь.', `${a} − ${b} + ${b * 2} = ${res}`, [['answer', res]], g => {
+        g.add('🍬', 50, 38, 36);
+        g.answers([res-2, res, res+1, res+b+3].map(String), String(res));
+      });
+    },
+    k => { // удержание
+      const [e, end, task] = [['🕯️','🔥','Зажги свечу'],['🔋','⚡','Заряди батарейку'],['🫖','☕','Вскипяти чайник'],['🥶','😊','Согрей беднягу'],['🌱','🌻','Согрей росток ладонью'],['📷','🖼️','Сделай фото с выдержкой'],['🍞','🥪','Поджарь тост'],['🛎️','🔔','Позвони подольше'],['😾','😻','Погладь сердитого кота']][k];
+      const sec = 2 + k % 3;
+      add(task, `Нажми и не отпускай ${sec} секунды.`, 'Терпение!', [['hold','main',sec]], g => {
+        const o = g.add(e, 50, 45, 36, { name: 'main' }); let t = null;
+        o.el.classList.add('act'); o.el.style.touchAction = 'none';
+        const stop = () => { clearTimeout(t); o.el.classList.remove('held'); };
+        o.el.onpointerdown = ev => { ev.preventDefault(); o.el.setPointerCapture(ev.pointerId); o.el.classList.add('held');
+          t = setTimeout(() => { if (o.el.isConnected) { o.text(end); g.win(); } }, sec * 1000); };
+        o.el.onpointerup = o.el.onpointercancel = stop;
+        o.el.oncontextmenu = ev => ev.preventDefault();
+      });
+    }
+  ];
+  for (let i = 0; i < 105; i++) types[i % types.length](Math.floor(i / types.length));
+})();
+</script>
+<script>'use strict';
+/* Фоновая музыка: собственная мелодия, синтезируется на лету и работает без интернета. */
+(() => {
+  const KEY = 'hitry-mozg-music';
+  let on = true, ctx, timer, step = 0, when = 0;
+  try { on = localStorage.getItem(KEY) !== '0'; } catch {}
+  const MELODY = [72,0,76,79,0,76,74,0, 69,0,72,76,0,74,72,0, 65,69,72,0,77,0,76,74, 67,0,71,74,0,79,0,0,
+                  76,0,79,84,0,79,76,0, 72,74,76,0,69,0,72,0, 77,0,76,74,0,72,69,0, 74,0,71,67,72,0,0,0];
+  const BASS = [48,45,41,43,48,45,41,43];
+  const hz = n => 440 * 2 ** ((n - 69) / 12);
+  function note(n, t, len, type, vol) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.value = hz(n);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + len);
+    o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + len + .02);
+  }
+  function schedule() {
+    while (when < ctx.currentTime + .3) {
+      if (MELODY[step]) note(MELODY[step], when, .3, 'triangle', .06);
+      if (step % 2 === 0) { const root = BASS[step >> 3]; note(root + (step % 4 ? 7 : 0), when, .28, 'sine', .08); }
+      step = (step + 1) % MELODY.length; when += .19;
+    }
+  }
+  function play() {
+    if (!on || document.hidden) return;
+    try {
+      ctx ||= new AudioContext(); ctx.resume();
+      if (!timer) { when = ctx.currentTime + .05; timer = setInterval(schedule, 100); }
+    } catch {}
+  }
+  function stop() { clearInterval(timer); timer = null; ctx?.suspend(); }
+  const btn = document.getElementById('musicBtn');
+  const paint = () => { btn.textContent = on ? '🔊' : '🔇'; btn.setAttribute('aria-label', on ? 'Выключить музыку' : 'Включить музыку'); };
+  btn.onclick = () => { on = !on; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch {} paint(); on ? play() : stop(); };
+  /* Браузер разрешает звук только после касания. */
+  ['pointerup', 'keydown'].forEach(e => addEventListener(e, ev => { if (!btn.contains(ev.target)) play(); }, true));
+  document.addEventListener('visibilitychange', () => document.hidden ? stop() : play());
+  paint();
+})();
+</script>
+<script>Game.start()</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script>
