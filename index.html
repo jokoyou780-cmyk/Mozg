@@ -41,6 +41,17 @@ button.gold{background:linear-gradient(#ffe98a,#ffb52e)}
 .note{font-size:13px;opacity:.7}
 button:disabled{cursor:default;opacity:.5}#task,h1{max-height:4.2em}h1{font-size:clamp(18px,5.5vw,24px)}
 header{gap:6px}header button{padding:8px 10px}
+.free{font-weight:700;background:var(--yellow);border-radius:10px;padding:8px}
+#stage.cave{background:radial-gradient(#6b4030,#34190f);margin:0 10px;border-radius:30px 14px 26px 18px;border:4px solid var(--ink)}
+#stage.night{background:#161230;margin:0 10px;border-radius:20px}
+.scratch{color:#e9c9a8;font-weight:700;letter-spacing:.1em}
+.wheel{position:absolute;left:50%;top:55%;width:min(64cqw,52cqh);aspect-ratio:1;translate:-50% -50%;border-radius:50%;border:6px solid var(--ink);touch-action:none;cursor:grab;transition:rotate .3s,scale .5s,opacity .5s;
+ background:radial-gradient(circle,#3c4654 0 14%,transparent 15%),linear-gradient(#586475 0 0) center/12% 80% no-repeat,linear-gradient(#586475 0 0) center/80% 12% no-repeat,radial-gradient(circle,#b9c4d1 0 36%,#586475 37% 45%,#c9d2dd 46%)}
+.wheel.opened{scale:.1;opacity:0}
+.lamps{position:absolute;left:0;right:0;bottom:4%;text-align:center;font-size:30px;color:#ffd23f;letter-spacing:8px}
+.letter{display:inline-block;position:relative;z-index:20;color:#e8435f;font-size:1.3em;touch-action:none;cursor:grab}
+header b{white-space:nowrap;font-size:16px}
+button.danger{background:#ff7a90}
 </style>
 
 
@@ -69,6 +80,7 @@ const Game = (() => {
   let current = 0, solved = false, run = 0, audio;
 
   function beep(notes) {
+    if (save.mute) return;
     try {
       audio ||= new AudioContext();
       notes.forEach((f, i) => {
@@ -170,13 +182,14 @@ const Game = (() => {
     current = i; solved = false; shakeHandler = null; run++; close();
     const L = levels[i];
     $('num').textContent = `Уровень ${i + 1}`;
-    $('task').textContent = ''; $('stage').innerHTML = ''; wallet();
+    $('task').textContent = ''; $('stage').innerHTML = '';
+    const st = $('stage'); st.className = ''; st.onpointerdown = st.onpointermove = st.onpointerup = st.onpointercancel = null; $('num').onclick = null; wallet();
     const api = makeApi();
     if (L.taskSetup) L.taskSetup($('task'), api); else $('task').textContent = L.task;
     L.setup(api);
   }
 
-  function unlock() { save.open = Math.max(save.open, Math.min(current + 1, levels.length - 1)); }
+  function unlock() { if (!levels[current].free) save.open = Math.max(save.open, Math.min(current + 1, levels.length - 1)); }
   const go = () => current + 1 < levels.length ? enter(current + 1) : finale();
   const next = () => (!save.vip && ++passed % 3 === 0) ? advert(go) : go();
 
@@ -195,7 +208,7 @@ const Game = (() => {
     }, 1000);
   }
   const wallet = () => { $('coins').textContent = save.vip ? '∞' : save.coins; };
-  const owned = i => save.vip || save.owned[i] || save.done[i];
+  const owned = i => save.vip || levels[i].free || save.owned[i] || save.done[i];
 
   function dialog(html, ...buttons) {
     modal(html);
@@ -216,21 +229,43 @@ const Game = (() => {
 
   function home() {
     dialog(`<p class="big">🧠</p><h2>Хитрый мозг</h2><p>${save.vip ? '👑 VIP · ' : ''}💡 ${save.vip ? '∞' : save.coins}</p>`,
+      ['⭐ Необычные уровни', () => load(levels.findIndex(l => l.free)), 'gold'],
       ['▶ Играть', () => enter(Math.min(save.open, levels.length - 1))],
-      ['🗂 Уровни', menu], ['🛒 Магазин лампочек', shop], ['👑 VIP', vip, 'gold']);
+      ['🗂 Уровни', menu], ['🛒 Магазин лампочек', shop], ['👑 VIP', vip, 'gold'], ['⚙️ Настройки', settings]);
+  }
+
+  /* Добровольная поддержка автора. Вставьте сюда ссылку https:// на свою страницу в сервисе донатов.
+     Пока строка пустая, кнопка не показывается. Оплата идёт на сайте сервиса, игра карты не спрашивает. */
+  const DONATE_URL = '';
+  const support = () => DONATE_URL.startsWith('https://') ? [['❤️ Поддержать автора', () => window.open(DONATE_URL, '_blank', 'noopener')]] : [];
+
+  function settings() {
+    const music = $('musicBtn').textContent === '🔊';
+    dialog('<h2>⚙️ Настройки</h2>',
+      [`🎵 Музыка: ${music ? 'вкл' : 'выкл'}`, () => { $('musicBtn').click(); settings(); }],
+      [`🔔 Звуки: ${save.mute ? 'выкл' : 'вкл'}`, () => { save.mute = !save.mute; store(); beep([784]); settings(); }],
+      ['🗑 Сбросить прогресс', confirmReset, 'danger'], ['В меню', home]);
+  }
+  function confirmReset() {
+    dialog('<p class="big">⚠️</p><h2>Сбросить прогресс?</h2><p>Пройденные и открытые уровни, лампочки и VIP пропадут. Отменить это нельзя.</p>',
+      ['Нет, оставить', settings], ['Да, сбросить всё', reset, 'danger']);
+  }
+  function reset() {
+    save = { open: 0, done: {}, coins: 10, hints: {}, owned: {}, vip: false, mute: save.mute };
+    passed = 0; store(); load(0); home();
   }
 
   function give(n) { save.coins += n; store(); wallet(); beep([784, 1047]); shop(); }
   function shop() {
-    dialog(`<h2>Магазин лампочек</h2><p>У вас ${save.coins} 💡</p><p class="note">Тестовый режим: деньги не списываются.</p>`,
-      ['10 💡 · 29 ₴', () => give(10)], ['50 💡 · 99 ₴', () => give(50)], ['150 💡 · 229 ₴', () => give(150)],
-      ['👑 VIP', vip, 'gold'], ['В меню', home]);
+    dialog(`<h2>Магазин лампочек</h2><p>У вас ${save.coins} 💡</p><p class="free">Это игра: настоящие деньги не нужны</p>`,
+      ['10 💡 · бесплатно', () => give(10)], ['50 💡 · бесплатно', () => give(50)], ['150 💡 · бесплатно', () => give(150)],
+      ['👑 VIP', vip, 'gold'], ...support(), ['В меню', home]);
   }
   function vip() {
     const info = '<p class="big">👑</p><h2>VIP</h2><p>Все уровни открыты, подсказки и пропуски бесплатны, рекламы нет.</p>';
     if (save.vip) return dialog(info + '<p><b>VIP уже активен</b></p>', ['В меню', home]);
-    dialog(info + '<p class="note">Тестовый режим: деньги не списываются.</p>',
-      ['Включить VIP · 199 ₴', () => { save.vip = true; store(); wallet(); vip(); }, 'gold'], ['В меню', home]);
+    dialog(info + '<p class="free">Это игра: настоящие деньги не нужны</p>',
+      ['Включить VIP · бесплатно', () => { save.vip = true; store(); wallet(); vip(); }, 'gold'], ['В меню', home]);
   }
 
   function win() {
@@ -259,7 +294,7 @@ const Game = (() => {
   function menu() {
     modal('<h2>Уровни</h2><div class="grid"></div>');
     levels.forEach((_, i) => {
-      const b = button(owned(i) ? i + 1 : '🔒' + (i + 1), () => enter(i)); b.disabled = i > save.open;
+      const b = button(owned(i) ? i + 1 : '🔒' + (i + 1), () => enter(i)); b.disabled = i > save.open && !levels[i].free;
       if (save.done[i]) b.className = 'done';
       $('modalBody').querySelector('.grid').append(b);
     });
@@ -558,6 +593,129 @@ Game.add({
     }
   ];
   for (let i = 0; i < 105; i++) types[i % types.length](Math.floor(i / types.length));
+})();
+</script>
+<script>'use strict';
+/* Необычные уровни. free: true — открыты сразу из меню «Необычные уровни». */
+(() => {
+  const add = L => Game.add({ free: true, ...L });
+  const el = (tag, cls, text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e; };
+  const stage = () => document.getElementById('stage');
+
+  add({ task: 'Открой тайник в пещере.', hint: 'Смотри на царапины на стене и проводи пальцем по штурвалу в эти стороны по очереди.', why: 'Стена всё знала.',
+    setup(g) {
+      stage().classList.add('cave');
+      g.add('↑ → → ↓ ←', 30, 18, 7, { r: -7 }).el.classList.add('scratch');
+      g.add('🕸️', 85, 12, 18); g.add('🦇', 12, 85, 12, { tap: g.fail });
+      const code = 'URRDL'; let i = 0, start = null;
+      const wheel = el('div', 'wheel'); wheel.dataset.name = 'wheel';
+      const lamps = el('div', 'lamps', '○○○○○');
+      wheel.onpointerdown = e => { wheel.setPointerCapture(e.pointerId); start = [e.clientX, e.clientY]; };
+      wheel.onpointerup = e => {
+        if (!start || i >= 5) return;
+        const dx = e.clientX - start[0], dy = e.clientY - start[1]; start = null;
+        if (Math.hypot(dx, dy) < 25) return;
+        const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U');
+        if (d === code[i]) i++; else { i = 0; g.fail(); }
+        wheel.style.rotate = i * 72 + 'deg'; lamps.textContent = '●'.repeat(i) + '○'.repeat(5 - i);
+        if (i === 5) { wheel.classList.add('opened'); g.add('💎', 50, 52, 30); g.win(); }
+      };
+      stage().append(wheel, lamps);
+    } });
+
+  add({ task: 'Узнай код в тёмной комнате.', hint: 'Перетащи фонарик в правый верхний угол.', why: 'Свет раскрыл секрет.',
+    setup(g) {
+      stage().classList.add('night');
+      const code = g.add('739', 78, 18, 14); code.el.classList.add('scratch'); code.el.style.opacity = 0;
+      const lamp = g.add('🔦', 22, 55, 22, { name: 'torch', drag: true, onMove: o => code.el.style.opacity = o.near(code, 24) ? 1 : 0 });
+      g.answers(['379', '937', '739', '793'], '739');
+    } });
+
+  add({ task: 'Пройди мимо спящего дракона.', hint: 'Самый тихий способ — ничего не трогать 7 секунд.', why: 'Тишина победила.',
+    setup(g) {
+      const d = g.add('🐉', 50, 38, 45); g.add('💤', 74, 18, 16); g.add('🚪', 20, 78, 22, { name: 'door', tap: () => {} });
+      let n = 0;
+      const wait = () => { const id = ++n; g.later(() => { if (id === n) g.win(); }, 7000); };
+      stage().onpointerdown = () => { g.fail(); d.text('🐲'); g.later(() => d.text('🐉'), 700); wait(); };
+      wait();
+    } });
+
+  add({ taskSetup(h) {
+      const o = el('span', 'letter', 'О'); o.dataset.name = 'letter';
+      h.append('П', o, 'чини машину');
+    },
+    hint: 'Машине не хватает колеса. Вытащи букву «О» из задания.', why: 'Буква отлично катится.',
+    setup(g) {
+      g.add('🚙', 50, 52, 50); const spot = g.add('❓', 74, 70, 14, { name: 'spot' });
+      g.add('🔧', 18, 82, 14, { tap: g.fail });
+      const o = document.querySelector('[data-name=letter]');
+      o.onpointerdown = e => {
+        e.preventDefault(); o.setPointerCapture(e.pointerId);
+        const x = e.clientX, y = e.clientY;
+        o.onpointermove = m => o.style.translate = `${m.clientX - x}px ${m.clientY - y}px`;
+        o.onpointerup = u => {
+          o.onpointermove = null; const r = spot.el.getBoundingClientRect();
+          if (Math.hypot(u.clientX - r.x - r.width / 2, u.clientY - r.y - r.height / 2) < 60) { o.style.visibility = 'hidden'; spot.text('⭕'); g.win(); }
+          else o.style.translate = '';
+        };
+      };
+    } });
+
+  add({ task: 'Вырасти подсолнух.', hint: 'Сначала растопи лёд огнём, потом полей семечко водой.', why: 'Огонь → вода → цветок.',
+    setup(g) {
+      const seed = g.add('🌰', 50, 78, 18, { name: 'seed' });
+      let wet = false;
+      const ice = g.add('🧊', 75, 30, 22, { name: 'ice', drag: true, onDrop: o => {
+        if (wet && o.near(seed, 20)) { o.el.remove(); seed.text('🌻'); seed.size(38); g.win(); } } });
+      const fire = g.add('🔥', 22, 30, 20, { name: 'fire', drag: true, onDrop: o => {
+        if (!wet && o.near(ice, 22)) { wet = true; ice.text('💧'); o.el.remove(); } else if (o.near(seed, 20)) g.fail(); } });
+    } });
+
+  add({ task: 'Помоги рассмотреть муравья.', hint: 'Раздвинь два пальца на игровом поле, как при увеличении фото.', why: 'Вот он какой!',
+    setup(g) {
+      const ant = g.add('🐜', 50, 48, 5, { name: 'ant' }); g.add('🔬', 18, 82, 16, { tap: g.fail });
+      const pts = new Map(); let first = 0, done = false;
+      const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+      stage().onpointerdown = e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pts.size === 2) first = dist(); };
+      stage().onpointermove = e => {
+        if (!pts.has(e.pointerId)) return;
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (!done && pts.size === 2 && dist() - first > 90) { done = true; ant.size(55); g.win(); }
+      };
+      stage().onpointerup = stage().onpointercancel = e => pts.delete(e.pointerId);
+    } });
+
+  add({ task: 'Вылей сок из стакана.', hint: 'Переверни стакан: води пальцем вокруг него.', why: 'Всё вверх дном!',
+    setup(g) {
+      let done = false;
+      const cup = g.add('🥤', 50, 42, 45, { name: 'cup', spin: o => {
+        const a = ((o.r % 360) + 360) % 360;
+        if (!done && a > 150 && a < 210) { done = true; g.add('💦', 50, 78, 28); g.win(); } } });
+    } });
+
+  add({ task: 'Найди спрятанное число уровня и нажми на него.', hint: 'Число уровня написано в самом верху экрана.', why: 'Иногда ответ над головой.',
+    setup(g) {
+      ['1️⃣', '2️⃣', '3️⃣', '7️⃣', '9️⃣', '5️⃣'].forEach((e, i) => g.add(e, 22 + (i % 3) * 28, 30 + Math.floor(i / 3) * 32, 18, { tap: g.fail }));
+      document.getElementById('num').onclick = () => g.win();
+    } });
+
+  add({ task: 'Уравновесь весы: нужно ровно 7.', hint: 'Положи на тарелку гири 3 и 4.', why: '3 + 4 = 7',
+    setup(g) {
+      const pan = g.add('⚖️', 50, 25, 40, { name: 'pan' }); const sum = g.add('0 из 7', 50, 52, 9);
+      const on = new Set();
+      [2, 3, 4, 6].forEach((v, i) => {
+        const w = g.add(`🏋️${v}`, 14 + i * 24, 80, 9, { name: 'w' + v, drag: true, onDrop: o => {
+          if (o.near(pan, 30)) on.add(v); else on.delete(v);
+          const s = [...on].reduce((a, b) => a + b, 0); sum.text(`${s} из 7`); if (s === 7) g.win(); } });
+      });
+    } });
+
+  add({ task: 'Открой дверь.', hint: 'Это раздвижная дверь. Не нажимай, а тяни вбок.', why: 'Не все двери открываются одинаково.',
+    setup(g) {
+      g.add('🏝️', 50, 50, 32);
+      const door = g.add('🚪', 50, 50, 65, { name: 'door', drag: true, tap: g.fail, onDrop: o => {
+        if (Math.abs(o.x - 50) > 30) g.win(); else o.move(50, 50); } });
+    } });
 })();
 </script>
 <script>'use strict';
