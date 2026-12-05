@@ -40,6 +40,7 @@ footer{padding:10px;text-align:center}footer button{font-size:14px}
 button.gold{background:linear-gradient(#ffe98a,#ffb52e)}
 .note{font-size:13px;opacity:.7}
 button:disabled{cursor:default;opacity:.5}#task,h1{max-height:4.2em}h1{font-size:clamp(18px,5.5vw,24px)}
+header{gap:6px}header button{padding:8px 10px}
 </style>
 
 
@@ -47,6 +48,7 @@ button:disabled{cursor:default;opacity:.5}#task,h1{max-height:4.2em}h1{font-size
   <header>
     <button id="menuBtn" aria-label="Уровни">☰</button>
     <b id="num"></b>
+    <button id="musicBtn"></button>
     <button id="restartBtn" aria-label="Заново">↻</button>
     <button id="hintBtn">💡 <span id="coins"></span></button>
   </header>
@@ -556,6 +558,46 @@ Game.add({
     }
   ];
   for (let i = 0; i < 105; i++) types[i % types.length](Math.floor(i / types.length));
+})();
+</script>
+<script>'use strict';
+/* Фоновая музыка: собственная мелодия, синтезируется на лету и работает без интернета. */
+(() => {
+  const KEY = 'hitry-mozg-music';
+  let on = true, ctx, timer, step = 0, when = 0;
+  try { on = localStorage.getItem(KEY) !== '0'; } catch {}
+  const MELODY = [72,0,76,79,0,76,74,0, 69,0,72,76,0,74,72,0, 65,69,72,0,77,0,76,74, 67,0,71,74,0,79,0,0,
+                  76,0,79,84,0,79,76,0, 72,74,76,0,69,0,72,0, 77,0,76,74,0,72,69,0, 74,0,71,67,72,0,0,0];
+  const BASS = [48,45,41,43,48,45,41,43];
+  const hz = n => 440 * 2 ** ((n - 69) / 12);
+  function note(n, t, len, type, vol) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.value = hz(n);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + len);
+    o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + len + .02);
+  }
+  function schedule() {
+    while (when < ctx.currentTime + .3) {
+      if (MELODY[step]) note(MELODY[step], when, .3, 'triangle', .06);
+      if (step % 2 === 0) { const root = BASS[step >> 3]; note(root + (step % 4 ? 7 : 0), when, .28, 'sine', .08); }
+      step = (step + 1) % MELODY.length; when += .19;
+    }
+  }
+  function play() {
+    if (!on || document.hidden) return;
+    try {
+      ctx ||= new AudioContext(); ctx.resume();
+      if (!timer) { when = ctx.currentTime + .05; timer = setInterval(schedule, 100); }
+    } catch {}
+  }
+  function stop() { clearInterval(timer); timer = null; ctx?.suspend(); }
+  const btn = document.getElementById('musicBtn');
+  const paint = () => { btn.textContent = on ? '🔊' : '🔇'; btn.setAttribute('aria-label', on ? 'Выключить музыку' : 'Включить музыку'); };
+  btn.onclick = () => { on = !on; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch {} paint(); on ? play() : stop(); };
+  /* Браузер разрешает звук только после касания. */
+  ['pointerup', 'keydown'].forEach(e => addEventListener(e, ev => { if (!btn.contains(ev.target)) play(); }, true));
+  document.addEventListener('visibilitychange', () => document.hidden ? stop() : play());
+  paint();
 })();
 </script>
 <script>Game.start()</script>
